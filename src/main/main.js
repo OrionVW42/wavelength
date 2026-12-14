@@ -219,7 +219,7 @@ function createMain() {
   ytmView.setBackgroundColor('#030303');
   mainWin.contentView.addChildView(ytmView);
   const wc = ytmView.webContents;
-  if (TEST) wc.setAudioMuted(true);
+  if (TEST && !process.env.WL_TEST_AUDIBLE) wc.setAudioMuted(true);
   wc.loadURL(YTM_URL);
   wc.setWindowOpenHandler(({ url }) => {
     if (isYtmUrl(url)) { wc.loadURL(url); return { action: 'deny' }; }
@@ -614,6 +614,7 @@ ipcMain.on('mini:mode', (_e, mode) => {
 ipcMain.on('clipboard:write', (_e, t) => clipboard.writeText(String(t)));
 ipcMain.on('open-external', (_e, url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); });
 ipcMain.on('hotkeys:suspend', (_e, on) => { hotkeysSuspended = !!on; registerHotkeys(); });
+ipcMain.handle('playback:log', async () => (await runInYtm('window.__wl ? { plays: window.__wl.playLog || [], tracks: window.__wl.trackLog || [] } : null').catch(() => null)) || { plays: [], tracks: [] });
 ipcMain.handle('app:info', () => ({ version: VERSION, electron: process.versions.electron, fromUpdate: !!BOOT?.fromUpdate }));
 ipcMain.handle('discord:status', () => ({ ...discordStatus, invite: discordInvite() }));
 ipcMain.handle('update:status', () => updater ? updater.status() : null);

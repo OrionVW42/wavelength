@@ -82,6 +82,9 @@
           <label class="switch"><input type="checkbox" id="st-saver" ${s.dataSaver ? 'checked' : ''}><span></span></label></div>
         <div class="s-row"><div><div class="lbl">Block ads</div><div class="desc">Removes YouTube Music's audio/video ads, promo banners and trackers, and auto-answers “Are you still listening?”.</div></div>
           <label class="switch"><input type="checkbox" id="st-adblock" ${s.adblock ? 'checked' : ''}><span></span></label></div>
+        <div class="s-row"><div><div class="lbl">Playback log</div><div class="desc">If a song stops or skips by itself, Wavelength picks it back up and writes down what happened here.</div></div>
+          <button class="btn small" id="st-log-btn">Show log</button></div>
+        <div class="s-log" id="st-log" hidden></div>
       </div>
 
       <h2>Mini player</h2>
@@ -191,6 +194,24 @@
     bindSwitch('#st-login', 'openAtLogin');
     bindSwitch('#st-compat', 'signinCompat');
     $('#st-peer').addEventListener('change', (e) => save({ peerServer: e.target.value.trim() }));
+    // ---------------------------------------------------- playback log
+    const KIND = { stopped: 'Stopped by itself', resumed: 'Played again', refetched: 'Asked for the stream again', reloaded: 'Reloaded the song', 'gave-up': 'Gave up: kept stopping' };
+    const hms = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+    const mmss = (p) => `${Math.floor(p / 60)}:${String(Math.floor(p % 60)).padStart(2, '0')}`;
+    async function showLog() {
+      const box = $('#st-log'); if (!box) return;
+      const { plays, tracks } = await api.playbackLog();
+      const rows = [
+        ...plays.map((e) => ({ at: e.at, what: KIND[e.kind] || e.kind, song: e.title || e.vid, pos: e.pos, bad: e.kind === 'stopped' || e.kind === 'gave-up' })),
+        ...tracks.filter((t) => t.cause !== 'prog' && t.cause !== 'auto').map((t) => ({ at: t.at, what: t.cause === 'glitch' ? 'Skipped by itself' : 'Changed song in YouTube Music', song: t.from, pos: t.pos, bad: t.cause === 'glitch' })),
+      ].sort((a, b) => b.at - a.at).slice(0, 40);
+      box.hidden = false;
+      box.innerHTML = rows.length
+        ? rows.map((r) => `<div class="log-row ${r.bad ? 'bad' : ''}"><span class="log-t">${hms(r.at)}</span><span class="log-w">${esc(r.what)}</span><span class="log-s">${esc(r.song || '')}${r.pos ? ` · ${mmss(r.pos)}` : ''}</span></div>`).join('')
+        : '<div class="log-empty">Nothing has gone wrong since Wavelength started.</div>';
+      $('#st-log-btn').textContent = 'Refresh';
+    }
+    $('#st-log-btn').onclick = showLog;
     // ---------------------------------------------------- discord bot
     function renderDiscord(d) {
       const el = $('#dc-status'); if (!el || !d) return;

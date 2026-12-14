@@ -46,6 +46,7 @@ contextBridge.exposeInMainWorld('wl', {
   copy: (text) => ipcRenderer.send('clipboard:write', text),
   openExternal: (url) => ipcRenderer.send('open-external', url),
   info: () => ipcRenderer.invoke('app:info'),
+  playbackLog: () => ipcRenderer.invoke('playback:log'),
   suspendHotkeys: (on) => ipcRenderer.send('hotkeys:suspend', on),
   onToast: on('toast'),
   onUi: on('ui'),

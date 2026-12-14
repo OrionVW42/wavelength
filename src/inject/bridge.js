@@ -57,10 +57,25 @@
   };
   const videoData = () => { try { return player()?.getVideoData?.() || {}; } catch { return {}; } };
 
+  // YouTube Music has two layouts. The classic one has a player bar at the
+  // bottom; the new one (signed-in accounts, from late 2026) has its own mini
+  // player there instead, with view-model buttons. Look in both.
+  function likeButton() {
+    const r = $('ytmusic-player-bar ytmusic-like-button-renderer');
+    if (r) {
+      const el = r.querySelector('#button-shape-like button') || r.querySelector('#button-shape-like') || r.querySelector('button');
+      return el ? { el, liked: r.getAttribute('like-status') === 'LIKE' } : null;
+    }
+    const b = $('ytmusic-miniplayer like-button-view-model button') || $('[slot="player-bar"] like-button-view-model button');
+    return b ? { el: b, liked: b.getAttribute('aria-pressed') === 'true' } : null;
+  }
+  const skipButton = (which) => $(`ytmusic-player-bar .${which === 'next' ? 'next' : 'previous'}-button`) ||
+    $(`ytmusic-miniplayer .ytmusicPlayerControls${which === 'next' ? 'Next' : 'Previous'}Button button`);
+
   function state() {
     const p = player(), v = video(), vd = videoData();
     const m = navigator.mediaSession && navigator.mediaSession.metadata;
-    const like = $('ytmusic-player-bar ytmusic-like-button-renderer')?.getAttribute('like-status');
+    const lb = likeButton();
     let vol = 100, muted = false;
     try { vol = p?.getVolume?.() ?? 100; muted = !!p?.isMuted?.(); } catch { /* player not ready */ }
     const slider = $('ytmusic-player-bar #volume-slider');
@@ -78,7 +93,7 @@
       duration: v && isFinite(v.duration) ? v.duration : 0,
       position: v ? v.currentTime : 0,
       playing: !!(v && !v.paused && !v.ended),
-      liked: like === 'LIKE',
+      liked: !!(lb && lb.liked),
       video: !artMode(),
       dataSaver: !!cfg.dataSaver,
       tap: tap && tap.on ? tap.info() : null,
@@ -151,12 +166,71 @@
     if (!isVid(e)) return; checkTrack(); pushSoon();
     if (!isProg() && !isAd() && !settling()) send('user', { kind: 'play', position: e.target.currentTime });
   }, true);
+  // Who paused? Our own commands mark() themselves; the user's clicks and keys
+  // on YouTube Music's page and Windows' media controls (which call the page's
+  // mediaSession handlers) count as the user. Anything else is the player
+  // stopping by itself, which must never leave a song dead.
+  let intentAt = 0;
+  const intent = () => { intentAt = Date.now(); };
+  const userIntent = () => Date.now() - intentAt < 2500;
+  window.addEventListener('pointerdown', intent, true);
+  window.addEventListener('keydown', intent, true);
+  try {
+    const orig = MediaSession.prototype.setActionHandler;
+    MediaSession.prototype.setActionHandler = function (action, handler) {
+      return orig.call(this, action, typeof handler === 'function' ? function () { intent(); return handler.apply(this, arguments); } : handler);
+    };
+  } catch { /* no mediaSession */ }
+  // Playback log (Settings → Playback log): the last 60 things that went wrong.
+  wl.playLog = [];
+  const logPlay = (kind, extra) => {
+    const v = video();
+    wl.playLog.push({ at: Date.now(), kind, vid: lastVid, title: videoData().title || '', pos: v ? Math.round(v.currentTime * 10) / 10 : 0, ...extra });
+    if (wl.playLog.length > 60) wl.playLog.shift();
+  };
+  // Recovery ladder for a song that stops by itself: play again, then ask for
+  // the stream again at the same spot, then reload the song at that spot.
+  const heal = { vid: null, step: 0, at: 0 };
+  function unexpectedPause(pos) {
+    if (heal.vid !== lastVid || Date.now() - heal.at > 90000) { heal.vid = lastVid; heal.step = 0; }
+    heal.at = Date.now();
+    const step = ++heal.step;
+    logPlay('stopped', { note: 'stopped without anyone pressing pause' });
+    // On Android the system itself pauses for calls and other apps' audio
+    // (audio focus); resuming over a phone call would be wrong. Log only.
+    if (cfg.engineHidden) return;
+    if (step > 3) { logPlay('gave-up'); send('stuck', { videoId: lastVid, position: pos }); return; }
+    setTimeout(() => {
+      const v = video();
+      if (!v || !v.paused || v.ended || isAd() || userIntent() || heal.vid !== lastVid) return;
+      mark(5000);
+      try {
+        if (step === 1) { logPlay('resumed'); player().playVideo(); }
+        else if (step === 2) { logPlay('refetched'); player().seekTo(Math.max(0, pos - 0.5), true); player().playVideo(); }
+        else {
+          logPlay('reloaded');
+          try { sessionStorage.setItem('wl-resume', JSON.stringify({ id: lastVid, t: Math.max(0, pos - 1), until: Date.now() + 60000 })); } catch { /* storage off */ }
+          const u = new URL(location.href); u.pathname = '/watch'; u.searchParams.set('v', lastVid);
+          location.href = u.toString();
+        }
+      } catch { /* player not ready */ }
+      send('healed', { videoId: lastVid, step, position: pos });
+    }, step === 1 ? 900 : 1500);
+  }
   document.addEventListener('pause', (e) => {
     if (!isVid(e)) return; pushSoon();
     const v = e.target;
     const nearEnd = isFinite(v.duration) && v.duration - v.currentTime < 1.5;
-    if (!isProg() && !isAd() && !settling() && !nearEnd) send('user', { kind: 'pause', position: v.currentTime });
+    if (isProg() || isAd() || settling() || nearEnd || v.ended) return;
+    if (userIntent()) { send('user', { kind: 'pause', position: v.currentTime }); return; }
+    unexpectedPause(v.currentTime);
   }, true);
+  // A reload from the recovery ladder picks the song up where it stopped.
+  try {
+    const r = JSON.parse(sessionStorage.getItem('wl-resume') || 'null');
+    sessionStorage.removeItem('wl-resume');
+    if (r && r.until > Date.now() && /^[\w-]{11}$/.test(r.id)) { wl.startAt = { id: r.id, t: r.t }; wl.expect = { id: r.id, until: Date.now() + 45000 }; }
+  } catch { /* storage off */ }
   document.addEventListener('seeked', (e) => {
     if (!isVid(e)) return; pushSoon();
     if (!isProg() && !isAd() && !settling()) send('user', { kind: 'seek', position: e.target.currentTime });
@@ -410,11 +484,11 @@
   // ---------------------------------------------------------------- commands
   const click = (sel) => { const b = $(sel); if (b) { b.click(); return true; } return false; };
   let pendingClick = null;
-  function clickWhenEnabled(sel, tries = 20) {
+  function clickWhenEnabled(find, tries = 20) {
     clearTimeout(pendingClick);
-    const b = $(sel);
+    const b = find();
     if (b && !b.hasAttribute('disabled') && b.getAttribute('aria-disabled') !== 'true') { b.click(); return; }
-    if (tries > 0) pendingClick = setTimeout(() => clickWhenEnabled(sel, tries - 1), 300);
+    if (tries > 0) pendingClick = setTimeout(() => clickWhenEnabled(find, tries - 1), 300);
   }
   function navigate(endpoint) {
     const app = $('ytmusic-app');
@@ -428,8 +502,8 @@
     pause() { mark(); player()?.pauseVideo(); },
     // Right after a track starts, YouTube Music is still building its autoplay
     // list and Next is disabled; wait for it instead of silently doing nothing.
-    next() { mark(9000); wl.expect = { until: Date.now() + 30000 }; clickWhenEnabled('ytmusic-player-bar .next-button'); },
-    prev() { mark(9000); wl.expect = { until: Date.now() + 30000 }; clickWhenEnabled('ytmusic-player-bar .previous-button'); },
+    next() { mark(9000); wl.expect = { until: Date.now() + 30000 }; clickWhenEnabled(() => skipButton('next')); },
+    prev() { mark(9000); wl.expect = { until: Date.now() + 30000 }; clickWhenEnabled(() => skipButton('prev')); },
     seek(t) { mark(); player()?.seekTo(Math.max(0, +t || 0), true); pushSoon(); },
     load(videoId, startAt) {
       if (!/^[\w-]{11}$/.test(videoId)) return false;
@@ -454,9 +528,8 @@
       pushSoon(); return vol;
     },
     like() {
-      const r = $('ytmusic-player-bar ytmusic-like-button-renderer');
-      const b = r && (r.querySelector('#button-shape-like button') || r.querySelector('#button-shape-like') || r.querySelector('button'));
-      if (b) { b.click(); setTimeout(pushSoon, 300); return true; }
+      const b = likeButton();
+      if (b) { b.el.click(); setTimeout(pushSoon, 300); setTimeout(pushSoon, 1200); return true; }
       return false;
     },
     back() { history.back(); },

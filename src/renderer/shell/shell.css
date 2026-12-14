@@ -275,3 +275,13 @@ body.no-panel .panel { display: none; }
 @media (max-width: 1120px) { .brand-name { display: none; } }
 @media (max-width: 980px) { #room-pill { display: none; } }
 kbd { font: 600 11px ui-monospace, 'Cascadia Mono', Consolas, monospace; padding: 1px 6px; border-radius: 5px; background: var(--bg); border: 1px solid var(--line-2); color: var(--text-2); }
+
+/* ------------------------------------------------------------- playback log */
+.s-log { border-top: 1px solid var(--line); padding: 8px 10px 10px; max-height: 280px; overflow-y: auto; user-select: text; }
+.log-row { display: grid; grid-template-columns: 84px 190px minmax(0, 1fr); gap: 10px; padding: 5px 6px; border-radius: 7px; font-size: 12px; }
+.log-row:hover { background: var(--surface-2); }
+.log-row.bad .log-w { color: var(--warn); }
+.log-t { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.log-w { font-weight: 600; }
+.log-s { color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.log-empty { color: var(--text-3); padding: 10px 6px; font-size: 12px; }

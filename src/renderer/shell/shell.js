@@ -159,7 +159,12 @@
     if (s.video !== lastVideo) { lastVideo = s.video; renderVideoBtn(s.video); }
   });
   let lastLiked, lastVideo;
-  api.onPlayerEvent((type, data) => session.onPlayerEvent(type, data));
+  api.onPlayerEvent((type, data) => {
+    // YouTube Music stopped a song by itself and the bridge picked it back up.
+    if (type === 'healed') toast(data.step >= 3 ? 'The song stopped by itself: reloading it where it left off…' : 'The song stopped by itself: picked it back up.');
+    else if (type === 'stuck') toast('YouTube Music keeps stopping this song. Press play to try again, or skip it.', { error: true });
+    session.onPlayerEvent(type, data);
+  });
   api.onAction((name, arg) => {
     if (name === 'seek') session.do('seek', { position: arg });
     else session.do(name);
